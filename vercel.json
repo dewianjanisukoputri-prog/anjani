@@ -18,11 +18,5 @@
       "src": "/(.*)",
       "dest": "/server.js"
     }
-  ],
-  "crons": [
-    {
-      "path": "/api/reminder/run",
-      "schedule": "* * * * *"
-    }
   ]
 }

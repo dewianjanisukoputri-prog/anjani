@@ -22,7 +22,13 @@ Website untuk memantau kebiasaan tidur mahasiswa. Data tidur, pengaturan penging
 
 Saat pertama dipakai, aplikasi membuat tab `SleepEntries`, `ReminderSettings`, dan `ReminderLogs` beserta header-nya. Simpan private key dan token Fonnte hanya sebagai environment variables; jangan masukkan ke Git atau browser.
 
-Setelah menyimpan variables di Vercel, lakukan redeploy Production. Endpoint cron Vercel memeriksa jadwal setiap menit dan mengirim pengingat sesuai `REMINDER_TIMEZONE`. Fonnte harus aktif dan nomor WhatsApp valid agar pengiriman berhasil. Data SQLite dari deployment lama tidak dimigrasikan otomatis.
+Setelah menyimpan variables di Vercel, lakukan redeploy Production. Akun Vercel Hobby membatasi cron ke satu kali sehari, jadi gunakan scheduler eksternal seperti cron-job.org untuk memeriksa pengingat setiap menit:
+
+1. Buat job baru dengan URL `https://<domain-production>/api/reminder/run`, metode `GET`, dan frekuensi setiap menit.
+2. Tambahkan request header `Authorization` dengan nilai `Bearer <nilai CRON_SECRET di Vercel>`.
+3. Simpan job dan pastikan status respons `200`.
+
+Endpoint hanya mengirim pesan ketika waktu lokal sesuai dengan `REMINDER_TIMEZONE` dan jadwal tidur tersimpan. Pengiriman yang berhasil dicatat agar satu jadwal tidak terkirim berulang kali. Fonnte harus aktif dan nomor WhatsApp valid. Data SQLite dari deployment lama tidak dimigrasikan otomatis.
 
 ## Menjalankan lokal
 
