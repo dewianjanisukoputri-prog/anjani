@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: sleepcheck-student
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: DATABASE_PATH
+        value: /tmp/sleepcheck.db
+      - key: APP_PASSWORD
+        sync: false
+      - key: WHATSAPP_PROVIDER
+        value: fonnte
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_API_URL
+        value: https://api.fonnte.com/send
+    healthCheckPath: /api/health

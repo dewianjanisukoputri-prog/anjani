@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SleepCheck Student</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#beranda" aria-label="SleepCheck Student">
+      <span class="brand-mark">S</span>
+      <span>SleepCheck <small>STUDENT</small></span>
+    </a>
+    <nav aria-label="Navigasi utama">
+      <a class="nav-link active" href="#beranda" data-page="beranda"><span>⌂</span> Beranda</a>
+      <a class="nav-link" href="#diary" data-page="diary"><span>◷</span> Sleep Diary</a>
+      <a class="nav-link" href="#statistik" data-page="statistik"><span>▥</span> Statistik</a>
+      <a class="nav-link" href="#evaluasi" data-page="evaluasi"><span>✓</span> Evaluasi Mingguan</a>
+      <a class="nav-link" href="#edukasi" data-page="edukasi"><span>◉</span> Edukasi Tidur</a>
+      <a class="nav-link" href="#pengingat" data-page="pengingat"><span>♢</span> Pengingat WA</a>
+    </nav>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <button class="menu-button" id="menuButton" aria-label="Buka menu">☰</button>
+      <p>Kenali pola tidurmu, jaga produktivitasmu</p>
+    </header>
+
+    <section class="page active" id="beranda">
+      <div class="hero">
+        <div>
+          <span class="eyebrow">SELAMAT DATANG</span>
+          <h1>Tidur lebih baik,<br>aktivitasmu makin optimal.</h1>
+          <p>Catat waktu tidur dan bangun, pantau durasi istirahatmu, dan bangun kebiasaan yang lebih sehat.</p>
+          <button class="primary-button" data-go="diary">Mulai Catat Tidur <span>→</span></button>
+        </div>
+        <div class="hero-illustration" aria-hidden="true">
+          <div class="moon">☾</div>
+          <div class="stars">✦ <span>✦</span></div>
+          <div class="bed">☾<span></span></div>
+        </div>
+      </div>
+
+      <div class="summary-grid">
+        <article class="summary-card">
+          <div class="summary-icon blue">◷</div>
+          <div><span>Rata-rata tidur</span><strong id="homeAverage">0 jam</strong></div>
+        </article>
+        <article class="summary-card">
+          <div class="summary-icon purple">✓</div>
+          <div><span>Hari tercatat</span><strong id="homeDays">0 / 7</strong></div>
+        </article>
+        <article class="summary-card">
+          <div class="summary-icon orange">♢</div>
+          <div><span>Status mingguan</span><strong id="homeStatus">Belum ada data</strong></div>
+        </article>
+      </div>
+
+      <div class="content-grid">
+        <article class="card chart-card">
+          <div class="card-heading">
+            <div><span class="eyebrow">MINGGU INI</span><h2>Durasi Tidur</h2></div>
+            <button class="text-button" data-go="statistik">Lihat detail →</button>
+          </div>
+          <canvas id="homeChart" height="220"></canvas>
+        </article>
+        <article class="card tip-card">
+          <span class="eyebrow">TIPS MALAM INI</span>
+          <div class="tip-icon">☾</div>
+          <h2>Matikan layar 30 menit sebelum tidur</h2>
+          <p>Cahaya biru dapat membuatmu lebih sulit tertidur dan mengurangi kualitas istirahat.</p>
+          <button class="text-button" data-go="edukasi">Pelajari lebih lanjut →</button>
+        </article>
+      </div>
+    </section>
+
+    <section class="page" id="diary">
+      <div class="page-heading">
+        <div><span class="eyebrow">CATATAN HARIAN</span><h1>Sleep Diary</h1></div>
+      </div>
+      <div class="form-layout">
+        <form class="card form-card" id="sleepForm">
+          <h2>Catat tidurmu</h2>
+          <label>Tanggal
+            <input type="date" id="sleepDate" required>
+          </label>
+          <div class="two-columns">
+            <label>Mulai tidur
+              <input type="time" id="sleepTime" required>
+            </label>
+            <label>Waktu bangun
+              <input type="time" id="wakeTime" required>
+            </label>
+          </div>
+          <label>Catatan aktivitas (opsional)
+            <textarea id="sleepNote" placeholder="Contoh: begadang mengerjakan tugas" rows="4"></textarea>
+          </label>
+          <button class="primary-button" type="submit">Simpan Catatan <span>✓</span></button>
+        </form>
+        <article class="card recent-card">
+          <h2>Catatan Terakhir</h2>
+          <div id="recentEntries"></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="page" id="statistik">
+      <div class="page-heading">
+        <div><span class="eyebrow">HASIL PEMANTAUAN</span><h1>Statistik Tidur</h1></div>
+        <button class="secondary-button" id="clearDataButton">Reset Data</button>
+      </div>
+      <div class="stats-grid">
+        <article class="stat-card"><span>Rata-rata</span><strong id="statAverage">0 jam</strong></article>
+        <article class="stat-card"><span>Terpanjang</span><strong id="statLongest">0 jam</strong></article>
+        <article class="stat-card"><span>Terpendek</span><strong id="statShortest">0 jam</strong></article>
+        <article class="stat-card"><span>Hari tercatat</span><strong id="statDays">0 hari</strong></article>
+      </div>
+      <article class="card chart-card large-chart">
+        <div class="card-heading"><h2>Durasi Tidur Mingguan</h2></div>
+        <canvas id="mainChart" height="300"></canvas>
+      </article>
+    </section>
+
+    <section class="page" id="evaluasi">
+      <div class="page-heading"><div><span class="eyebrow">EVALUASI TUJUH HARI</span><h1>Kondisi Kebiasaan Tidurmu</h1></div></div>
+      <article class="card evaluation-card" id="evaluationCard">
+        <div class="evaluation-score"><span id="evaluationScore">0</span><small>jam/hari</small></div>
+        <div><h2 id="evaluationTitle">Belum ada data</h2><p id="evaluationText">Catat tidurmu selama tujuh hari untuk melihat evaluasi mingguan.</p></div>
+      </article>
+      <div class="content-grid">
+        <article class="card"><h2>Kuesioner Singkat</h2><form id="questionnaire">
+          <label>Apakah kamu bangun merasa segar? <select id="q1"><option value="3">Biasanya iya</option><option value="2">Kadang-kadang</option><option value="1">Jarang</option></select></label>
+          <label>Apakah kamu menjaga jadwal tidur teratur? <select id="q2"><option value="3">Ya</option><option value="2">Kadang-kadang</option><option value="1">Belum teratur</option></select></label>
+          <button class="secondary-button" type="submit">Lihat hasil kuesioner</button>
+        </form></article>
+        <article class="card" id="questionResult"><span class="eyebrow">HASIL</span><h2>Belum dinilai</h2><p>Jawab kuesioner untuk melihat ringkasan singkat.</p></article>
+      </div>
+    </section>
+
+    <section class="page" id="edukasi">
+      <div class="page-heading"><div><span class="eyebrow">Edukasi kesehatan</span><h1>Pola Tidur Sehat</h1></div></div>
+      <div class="education-grid">
+        <article class="education-card"><div class="education-icon">◷</div><h2>Cukup waktu istirahat</h2><p>Orang dewasa umumnya dianjurkan tidur tujuh jam atau lebih setiap malam secara teratur.</p></article>
+        <article class="education-card"><div class="education-icon">☾</div><h2>Jaga ritme konsisten</h2><p>Usahakan tidur dan bangun pada waktu yang relatif sama setiap hari, termasuk akhir pekan.</p></article>
+        <article class="education-card"><div class="education-icon">▣</div><h2>Kurangi layar malam hari</h2><p>Matikan perangkat digital setidaknya 30 menit sebelum tidur untuk membantu otak mulai beristirahat.</p></article>
+        <article class="education-card"><div class="education-icon">⚕</div><h2>Catatan, bukan diagnosis</h2><p>Sistem ini membantu pemantauan pribadi dan tidak menggantikan pemeriksaan atau penilaian medis.</p></article>
+      </div>
+    </section>
+
+    <section class="page" id="pengingat">
+      <div class="page-heading"><div><span class="eyebrow">PENGINGAT WHATSAPP</span><h1>Atur Jadwal Pengingat</h1></div></div>
+      <div class="form-layout">
+        <form class="card form-card" id="reminderForm">
+          <h2>Pengingat tidur</h2>
+          <label>Nomor WhatsApp
+            <input type="tel" id="phoneNumber" placeholder="Contoh: 628123456789" required>
+          </label>
+          <div class="two-columns">
+            <label>Waktu tidur <input type="time" id="reminderSleep" value="22:00" required></label>
+            <label>Waktu bangun <input type="time" id="reminderWake" value="06:00" required></label>
+          </div>
+          <label class="check-row"><input type="checkbox" id="enableBrowserReminder" checked> Aktifkan pemberitahuan browser</label>
+          <button class="primary-button" type="submit">Simpan Pengingat <span>✓</span></button>
+        </form>
+        <article class="card reminder-card">
+          <h2>Status Pengingat</h2>
+          <div id="reminderStatus" class="status-empty">Belum ada pengingat aktif</div>
+          <button class="secondary-button" id="testWhatsappButton" type="button" disabled>Buka WhatsApp & kirim contoh</button>
+          <p class="privacy-note">Nomor digunakan hanya sebagai tujuan pengiriman pesan. Jadwal tersimpan di perangkat pengguna. Pesan WhatsApp otomatis di produksi memerlukan WhatsApp API atau gateway pihak ketiga.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <div class="login-overlay" id="loginOverlay" hidden>
+    <form class="login-card" id="loginForm">
+      <span class="brand-mark">S</span>
+      <span class="eyebrow">SLEEPCHECK STUDENT</span>
+      <h1>Masuk ke akun</h1>
+      <p>Masukkan kata sandi akses yang diberikan pemilik aplikasi.</p>
+      <label>Kata sandi
+        <input type="password" id="loginPassword" autocomplete="current-password" required>
+      </label>
+      <button class="primary-button" type="submit">Masuk <span>→</span></button>
+      <p class="login-error" id="loginError" role="alert"></p>
+    </form>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>

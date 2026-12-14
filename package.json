@@ -1,0 +1,19 @@
+{
+  "name": "sleepcheck-student",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Website pemantauan kebiasaan tidur mahasiswa",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
