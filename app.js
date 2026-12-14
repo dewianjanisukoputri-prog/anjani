@@ -1,10 +1,8 @@
-const STORAGE_KEY = "sleepcheck_entries";
-const REMINDER_KEY = "sleepcheck_reminder";
-let apiEntries = null;
+let apiEntries = [];
 let apiReminder = null;
+let serverHealth = null;
 
 const $ = (selector) => document.querySelector(selector);
-const entries = () => JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
 
 async function apiRequest(url, options = {}) {
   const response = await fetch(url, {
@@ -22,20 +20,18 @@ async function apiRequest(url, options = {}) {
 }
 
 async function loadApiData() {
-  try {
-    apiEntries = await apiRequest("/api/sleep-entries");
-  } catch (error) {
-    apiEntries = null;
+  const [loadedEntries, loadedReminder] = await Promise.all([
+    apiRequest("/api/sleep-entries"),
+    apiRequest("/api/reminder")
+  ]);
+  apiEntries = loadedEntries;
+  apiReminder = loadedReminder;
+  if (apiReminder) {
+    $("#phoneNumber").value = apiReminder.phone;
+    $("#reminderSleep").value = apiReminder.sleep;
+    $("#reminderWake").value = apiReminder.wake;
+    $("#enableBrowserReminder").checked = apiReminder.browser;
   }
-  try {
-    apiReminder = await apiRequest("/api/reminder");
-  } catch (error) {
-    apiReminder = null;
-  }
-}
-
-function saveEntries(value) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
 }
 
 function calculateDuration(sleepTime, wakeTime) {
@@ -62,7 +58,7 @@ function escapeHtml(value) {
 }
 
 function latestWeekEntries() {
-  return (apiEntries || entries())
+  return apiEntries
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(-7);
 }
@@ -137,7 +133,12 @@ function drawChart(canvasId) {
 }
 
 async function refreshAll() {
-  await loadApiData();
+  try {
+    await loadApiData();
+  } catch (error) {
+    showToast(`Gagal memuat data: ${error.message}`);
+    return;
+  }
   const data = latestWeekEntries();
   const durations = data.map((item) => item.duration);
   const average = durations.length ? durations.reduce((sum, item) => sum + item, 0) / durations.length : 0;
@@ -165,10 +166,10 @@ async function refreshAll() {
   }
 
   const recent = $("#recentEntries");
-  if (!(apiEntries || entries()).length) {
+  if (!apiEntries.length) {
     recent.innerHTML = '<p class="empty">Belum ada catatan tidur.</p>';
   } else {
-    recent.innerHTML = (apiEntries || entries()).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5).map((item) => `
+    recent.innerHTML = apiEntries.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5).map((item) => `
       <div class="entry">
         <div><strong>${escapeHtml(item.date)}</strong><br><span>${escapeHtml(item.sleep)} - ${escapeHtml(item.wake)}</span></div>
         <strong>${formatDuration(item.duration)}</strong>
@@ -209,13 +210,12 @@ $("#sleepForm").addEventListener("submit", async (event) => {
       body: JSON.stringify(item)
     });
   } catch (error) {
-    const updated = entries().filter((entry) => entry.date !== date);
-    updated.push(item);
-    saveEntries(updated);
+    showToast(`Gagal menyimpan catatan: ${error.message}`);
+    return;
   }
   $("#sleepForm").reset();
   setDefaultDate();
-  refreshAll();
+  await refreshAll();
   showToast("Catatan tidur berhasil disimpan");
 });
 
@@ -233,14 +233,13 @@ document.querySelectorAll(".nav-link").forEach((link) => {
 $("#menuButton").addEventListener("click", () => $(".sidebar").classList.toggle("open"));
 
 $("#clearDataButton").addEventListener("click", async () => {
-  if (!((apiEntries || entries()).length) || confirm("Hapus seluruh catatan tidur?")) {
-    try {
-      await apiRequest("/api/sleep-entries", { method: "DELETE" });
-    } catch (error) {
-      saveEntries([]);
-    }
-    refreshAll();
+  if (!confirm("Hapus seluruh catatan tidur?")) return;
+  try {
+    await apiRequest("/api/sleep-entries", { method: "DELETE" });
+    await refreshAll();
     showToast("Catatan tidur telah direset");
+  } catch (error) {
+    showToast(`Gagal menghapus catatan: ${error.message}`);
   }
 });
 
@@ -260,7 +259,7 @@ $("#questionnaire").addEventListener("submit", (event) => {
 });
 
 function refreshReminder() {
-  const reminder = apiReminder || JSON.parse(localStorage.getItem(REMINDER_KEY) || "null");
+  const reminder = apiReminder;
   const status = $("#reminderStatus");
   const whatsappButton = $("#testWhatsappButton");
   if (!reminder) {
@@ -270,8 +269,11 @@ function refreshReminder() {
     return;
   }
   status.className = "status-active";
-  status.innerHTML = `<strong>Pengingat aktif</strong><br>Tidur: ${escapeHtml(reminder.sleep)} | Bangun: ${escapeHtml(reminder.wake)}<br>Nomor: ${escapeHtml(reminder.phone)}`;
-  whatsappButton.disabled = false;
+  const whatsappStatus = serverHealth?.whatsappConfigured
+    ? "Fonnte siap mengirim pesan."
+    : "Fonnte belum aktif: token belum dikonfigurasi di server.";
+  status.innerHTML = `<strong>Pengingat tersimpan</strong><br>Tidur: ${escapeHtml(reminder.sleep)} | Bangun: ${escapeHtml(reminder.wake)}<br>Nomor: ${escapeHtml(reminder.phone)}<br>${whatsappStatus}`;
+  whatsappButton.disabled = !serverHealth?.whatsappConfigured;
 }
 
 $("#reminderForm").addEventListener("submit", async (event) => {
@@ -282,25 +284,23 @@ $("#reminderForm").addEventListener("submit", async (event) => {
     showToast("Nomor WhatsApp tidak valid");
     return;
   }
-  if ($("#enableBrowserReminder").checked && "Notification" in window) {
-    if (Notification.permission === "default") {
-      await Notification.requestPermission();
-    }
-  }
   const reminder = {
     phone,
     sleep: $("#reminderSleep").value,
     wake: $("#reminderWake").value,
     browser: $("#enableBrowserReminder").checked
   };
-  localStorage.setItem(REMINDER_KEY, JSON.stringify(reminder));
   try {
     apiReminder = await apiRequest("/api/reminder", {
       method: "PUT",
       body: JSON.stringify({ ...reminder, whatsapp: true })
     });
   } catch (error) {
-    showToast(error.message);
+    showToast(`Gagal menyimpan pengingat: ${error.message}`);
+    return;
+  }
+  if (reminder.browser && "Notification" in window && Notification.permission === "default") {
+    await Notification.requestPermission();
   }
   refreshReminder();
   showToast("Pengingat berhasil disimpan");
@@ -323,23 +323,19 @@ $("#loginForm").addEventListener("submit", async (event) => {
 });
 
 $("#testWhatsappButton").addEventListener("click", async () => {
-  const reminder = apiReminder || JSON.parse(localStorage.getItem(REMINDER_KEY) || "null");
-  if (!reminder) return;
+  if (!apiReminder || !serverHealth?.whatsappConfigured) return;
   try {
     await apiRequest("/api/reminder/test", { method: "POST", body: "{}" });
-    showToast("Permintaan pengiriman WhatsApp dikirim");
-    return;
+    showToast("Pesan uji berhasil dikirim lewat Fonnte");
   } catch (error) {
-    showToast(error.message);
+    showToast(`Gagal mengirim WhatsApp: ${error.message}`);
   }
-  const message = encodeURIComponent(`Halo! Saatnya mulai mempersiapkan istirahat pukul ${reminder.sleep}. Tidur cukup membantu produktivitasmu.`);
-  window.open(`https://wa.me/${reminder.phone}?text=${message}`, "_blank", "noopener");
 });
 
 let lastBrowserReminder = "";
 
 function checkBrowserReminder() {
-  const reminder = apiReminder || JSON.parse(localStorage.getItem(REMINDER_KEY) || "null");
+  const reminder = apiReminder;
   if (!reminder || !reminder.browser || !("Notification" in window) || Notification.permission !== "granted") return;
   const now = new Date();
   const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
@@ -364,6 +360,8 @@ navigate(validPages.includes(initialPage) ? initialPage : "beranda");
 
 apiRequest("/api/health")
   .then((health) => {
+    serverHealth = health;
+    refreshReminder();
     if (health.authRequired && !health.authenticated) {
       $("#loginOverlay").hidden = false;
       $("#loginPassword").focus();

@@ -1,45 +1,22 @@
 require("dotenv").config();
 
 const express = require("express");
-const Database = require("better-sqlite3");
 const crypto = require("crypto");
+const sheets = require("./google-sheets");
 const app = express();
 const port = Number(process.env.PORT || 3000);
-const databasePath = process.env.DATABASE_PATH
-  || (process.env.VERCEL ? "/tmp/sleepcheck.db" : "sleepcheck.db");
-const db = new Database(databasePath);
-
-db.exec(`
-  PRAGMA foreign_keys = ON;
-  CREATE TABLE IF NOT EXISTS sleep_entries (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    entry_date TEXT NOT NULL UNIQUE,
-    sleep_time TEXT NOT NULL,
-    wake_time TEXT NOT NULL,
-    duration REAL NOT NULL,
-    note TEXT DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS reminder_settings (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    phone TEXT NOT NULL,
-    sleep_time TEXT NOT NULL,
-    wake_time TEXT NOT NULL,
-    browser_enabled INTEGER NOT NULL DEFAULT 0,
-    whatsapp_enabled INTEGER NOT NULL DEFAULT 1,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS reminder_logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    phone TEXT NOT NULL,
-    message TEXT NOT NULL,
-    status TEXT NOT NULL,
-    provider_response TEXT,
-    sent_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
 
 app.use(express.json({ limit: "1mb" }));
+
+function httpError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function asyncRoute(handler) {
+  return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+}
 
 function signSession(expiration) {
   return crypto.createHmac("sha256", process.env.APP_PASSWORD)
@@ -64,15 +41,38 @@ function isAuthenticated(req) {
     && crypto.timingSafeEqual(actualBuffer, expectedBuffer);
 }
 
-app.get("/api/health", (req, res) => {
+function isValidTime(value) {
+  if (!/^\d{2}:\d{2}$/.test(value || "")) return false;
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours < 24 && minutes < 60;
+}
+
+function isValidDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function calculateDuration(sleepTime, wakeTime) {
+  const [sleepHour, sleepMinute] = sleepTime.split(":").map(Number);
+  const [wakeHour, wakeMinute] = wakeTime.split(":").map(Number);
+  let sleep = sleepHour * 60 + sleepMinute;
+  let wake = wakeHour * 60 + wakeMinute;
+  if (wake <= sleep) wake += 24 * 60;
+  return Number(((wake - sleep) / 60).toFixed(2));
+}
+
+app.get("/api/health", asyncRoute(async (req, res) => {
+  await sheets.ensureInitialized();
   res.json({
     status: "ok",
-    database: "connected",
-    whatsappProvider: Boolean(process.env.WHATSAPP_TOKEN),
+    database: "google-sheets",
+    whatsappProvider: "fonnte",
+    whatsappConfigured: Boolean(process.env.WHATSAPP_TOKEN),
     authRequired: Boolean(process.env.APP_PASSWORD),
     authenticated: !process.env.APP_PASSWORD || isAuthenticated(req)
   });
-});
+}));
 
 app.post("/api/auth/login", (req, res) => {
   if (!process.env.APP_PASSWORD) return res.json({ authenticated: true });
@@ -96,190 +96,199 @@ app.post("/api/auth/logout", (req, res) => {
 });
 
 app.use("/api", (req, res, next) => {
-  if (!process.env.APP_PASSWORD || req.path === "/health" || req.path === "/auth/login") return next();
+  if (
+    !process.env.APP_PASSWORD
+    || req.path === "/health"
+    || req.path === "/auth/login"
+    || req.path === "/reminder/run"
+  ) return next();
   if (isAuthenticated(req)) return next();
   res.status(401).json({ error: "Silakan masuk untuk melanjutkan" });
 });
 
-function calculateDuration(sleepTime, wakeTime) {
-  const [sleepHour, sleepMinute] = sleepTime.split(":").map(Number);
-  const [wakeHour, wakeMinute] = wakeTime.split(":").map(Number);
-  let sleep = sleepHour * 60 + sleepMinute;
-  let wake = wakeHour * 60 + wakeMinute;
-  if (wake <= sleep) wake += 24 * 60;
-  return Number(((wake - sleep) / 60).toFixed(2));
-}
+app.get("/api/sleep-entries", asyncRoute(async (req, res) => {
+  res.json(await sheets.getSleepEntries());
+}));
 
-app.get("/api/sleep-entries", (req, res) => {
-  const entries = db.prepare(
-    "SELECT id, entry_date AS date, sleep_time AS sleep, wake_time AS wake, duration, note, created_at FROM sleep_entries ORDER BY entry_date DESC"
-  ).all();
-  res.json(entries);
-});
-
-app.post("/api/sleep-entries", (req, res) => {
-  const { date, sleep, wake, note = "" } = req.body;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^\d{2}:\d{2}$/.test(sleep || "") || !/^\d{2}:\d{2}$/.test(wake || "")) {
-    return res.status(400).json({ error: "Tanggal atau waktu tidak valid" });
+app.post("/api/sleep-entries", asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const { date, sleep, wake, note = "" } = body;
+  if (!isValidDate(date) || !isValidTime(sleep) || !isValidTime(wake)) {
+    throw httpError(400, "Tanggal atau waktu tidak valid");
   }
 
-  const duration = calculateDuration(sleep, wake);
-  db.prepare(`
-    INSERT INTO sleep_entries (entry_date, sleep_time, wake_time, duration, note)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(entry_date) DO UPDATE SET
-      sleep_time = excluded.sleep_time,
-      wake_time = excluded.wake_time,
-      duration = excluded.duration,
-      note = excluded.note
-  `).run(date, sleep, wake, duration, String(note).slice(0, 500));
-
-  const entry = db.prepare(
-    "SELECT entry_date AS date, sleep_time AS sleep, wake_time AS wake, duration, note FROM sleep_entries WHERE entry_date = ?"
-  ).get(date);
+  const entry = await sheets.upsertSleepEntry({
+    date,
+    sleep,
+    wake,
+    duration: calculateDuration(sleep, wake),
+    note: String(note).slice(0, 500)
+  });
   res.status(201).json(entry);
-});
+}));
 
-app.delete("/api/sleep-entries", (req, res) => {
-  db.prepare("DELETE FROM sleep_entries").run();
+app.delete("/api/sleep-entries", asyncRoute(async (req, res) => {
+  await sheets.clearSleepEntries();
   res.json({ deleted: true });
-});
+}));
 
-app.get("/api/reminder", (req, res) => {
-  const reminder = db.prepare(`
-    SELECT phone, sleep_time AS sleep, wake_time AS wake,
-      browser_enabled AS browser, whatsapp_enabled AS whatsapp, updated_at
-    FROM reminder_settings WHERE id = 1
-  `).get();
-  res.json(reminder || null);
-});
+app.get("/api/reminder", asyncRoute(async (req, res) => {
+  res.json(await sheets.getReminder());
+}));
 
-app.put("/api/reminder", (req, res) => {
-  const phone = String(req.body.phone || "").replace(/\D/g, "");
-  const sleep = req.body.sleep;
-  const wake = req.body.wake;
-  if (phone.length < 9 || !/^\d{2}:\d{2}$/.test(sleep || "") || !/^\d{2}:\d{2}$/.test(wake || "")) {
-    return res.status(400).json({ error: "Nomor atau jadwal tidak valid" });
+app.put("/api/reminder", asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const phone = String(body.phone || "").replace(/\D/g, "");
+  const sleep = body.sleep;
+  const wake = body.wake;
+  if (phone.length < 9 || !isValidTime(sleep) || !isValidTime(wake)) {
+    throw httpError(400, "Nomor atau jadwal tidak valid");
   }
 
-  db.prepare(`
-    INSERT INTO reminder_settings (id, phone, sleep_time, wake_time, browser_enabled, whatsapp_enabled)
-    VALUES (1, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      phone = excluded.phone,
-      sleep_time = excluded.sleep_time,
-      wake_time = excluded.wake_time,
-      browser_enabled = excluded.browser_enabled,
-      whatsapp_enabled = excluded.whatsapp_enabled,
-      updated_at = datetime('now')
-  `).run(
+  res.json(await sheets.saveReminder({
     phone,
     sleep,
     wake,
-    req.body.browser ? 1 : 0,
-    req.body.whatsapp === false ? 0 : 1
-  );
-
-  const reminder = db.prepare(`
-    SELECT phone, sleep_time AS sleep, wake_time AS wake,
-      browser_enabled AS browser, whatsapp_enabled AS whatsapp
-    FROM reminder_settings WHERE id = 1
-  `).get();
-  res.json(reminder);
-});
+    browser: Boolean(body.browser),
+    whatsapp: body.whatsapp !== false
+  }));
+}));
 
 async function sendWhatsApp(phone, message) {
   if (!process.env.WHATSAPP_TOKEN) {
-    throw new Error("WHATSAPP_TOKEN belum dikonfigurasi");
+    throw httpError(503, "WHATSAPP_TOKEN Fonnte belum dikonfigurasi di Vercel");
   }
 
-  const provider = (process.env.WHATSAPP_PROVIDER || "fonnte").toLowerCase();
-  if (provider === "fonnte") {
-    const response = await fetch(process.env.WHATSAPP_API_URL || "https://api.fonnte.com/send", {
-      method: "POST",
-      headers: {
-        Authorization: process.env.WHATSAPP_TOKEN,
-        "Content-Type": "application/x-www-form-urlencoded"
-      },
-      body: new URLSearchParams({ target: phone, message })
-    });
-    return { response, body: await response.text() };
-  }
-
-  const response = await fetch(process.env.WHATSAPP_API_URL || "https://example.invalid/send", {
+  const response = await fetch(process.env.WHATSAPP_API_URL || "https://api.fonnte.com/send", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`,
-      "Content-Type": "application/json"
+      Authorization: process.env.WHATSAPP_TOKEN,
+      "Content-Type": "application/x-www-form-urlencoded"
     },
-    body: JSON.stringify({ phone, message })
+    body: new URLSearchParams({ target: phone, message }),
+    signal: AbortSignal.timeout(15000)
   });
-  return { response, body: await response.text() };
-}
-
-app.post("/api/reminder/test", async (req, res) => {
-  const reminder = db.prepare("SELECT phone, sleep_time FROM reminder_settings WHERE id = 1").get();
-  if (!reminder) return res.status(404).json({ error: "Pengingat belum dikonfigurasi" });
-
-  const message = `Halo! Saatnya mempersiapkan istirahat pukul ${reminder.sleep_time}. Tidur cukup membantu produktivitasmu.`;
-  try {
-    const result = await sendWhatsApp(reminder.phone, message);
-    const status = result.response.ok ? "sent" : "failed";
-    db.prepare(`
-      INSERT INTO reminder_logs (phone, message, status, provider_response)
-      VALUES (?, ?, ?, ?)
-    `).run(reminder.phone, message, status, result.body.slice(0, 4000));
-    res.status(result.response.ok ? 200 : 502).json({ status, providerResponse: result.body });
-  } catch (error) {
-    db.prepare(`
-      INSERT INTO reminder_logs (phone, message, status, provider_response)
-      VALUES (?, ?, 'failed', ?)
-    `).run(reminder.phone, message, error.message);
-    res.status(503).json({ error: error.message });
+  const body = await response.text();
+  let providerResult = null;
+  if (body) {
+    try {
+      providerResult = JSON.parse(body);
+    } catch {
+      providerResult = null;
+    }
   }
-});
 
-app.get("/api/reminder/logs", (req, res) => {
-  const logs = db.prepare("SELECT * FROM reminder_logs ORDER BY id DESC LIMIT 100").all();
-  res.json(logs);
-});
-
-function hhmmNow() {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  return {
+    ok: response.ok && providerResult?.status !== false,
+    body
+  };
 }
 
-let lastSent = "";
-async function runReminderScheduler() {
-  const reminder = db.prepare(
-    "SELECT phone, sleep_time, whatsapp_enabled FROM reminder_settings WHERE id = 1"
-  ).get();
-  if (!reminder || !reminder.whatsapp_enabled) return;
-  const key = `${reminder.phone}-${reminder.sleep_time}-${new Date().toDateString()}`;
-  if (hhmmNow() !== reminder.sleep_time || lastSent === key) return;
-
-  const message = `Halo! Saatnya mempersiapkan istirahat pukul ${reminder.sleep_time}. Tidur cukup membantu produktivitasmu.`;
+async function sendAndLog(reminder, message, scheduleKey = "") {
+  let result;
   try {
-    const result = await sendWhatsApp(reminder.phone, message);
-    db.prepare(`
-      INSERT INTO reminder_logs (phone, message, status, provider_response)
-      VALUES (?, ?, ?, ?)
-    `).run(reminder.phone, message, result.response.ok ? "sent" : "failed", result.body.slice(0, 4000));
-    lastSent = key;
+    result = await sendWhatsApp(reminder.phone, message);
   } catch (error) {
-    db.prepare(`
-      INSERT INTO reminder_logs (phone, message, status, provider_response)
-      VALUES (?, ?, 'failed', ?)
-    `).run(reminder.phone, message, error.message);
+    await sheets.appendReminderLog({
+      phone: reminder.phone,
+      message,
+      status: "failed",
+      providerResponse: error.message,
+      scheduleKey
+    });
+    throw error;
   }
+
+  await sheets.appendReminderLog({
+    phone: reminder.phone,
+    message,
+    status: result.ok ? "sent" : "failed",
+    providerResponse: result.body,
+    scheduleKey
+  });
+  return result;
 }
+
+function getLocalScheduleTime() {
+  const timeZone = process.env.REMINDER_TIMEZONE || "Asia/Jakarta";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return {
+    date: `${values.year}-${values.month}-${values.day}`,
+    time: `${values.hour}:${values.minute}`
+  };
+}
+
+async function runScheduledReminder() {
+  const reminder = await sheets.getReminder();
+  if (!reminder || !reminder.whatsapp) return { status: "idle" };
+
+  const current = getLocalScheduleTime();
+  if (current.time !== reminder.sleep) return { status: "idle", time: current.time };
+
+  const scheduleKey = `${current.date}-${reminder.phone}-${reminder.sleep}`;
+  if (await sheets.hasSuccessfulSchedule(scheduleKey)) return { status: "already_sent" };
+
+  const message = `Halo! Saatnya mempersiapkan istirahat pukul ${reminder.sleep}. Tidur cukup membantu produktivitasmu.`;
+  const result = await sendAndLog(reminder, message, scheduleKey);
+  if (!result.ok) throw httpError(502, "Fonnte menolak pengiriman pesan. Periksa riwayat pengiriman.");
+  return { status: "sent" };
+}
+
+app.post("/api/reminder/test", asyncRoute(async (req, res) => {
+  const reminder = await sheets.getReminder();
+  if (!reminder) throw httpError(404, "Pengingat belum dikonfigurasi");
+  const message = `Halo! Ini pesan uji SleepCheck. Jadwal tidurmu pukul ${reminder.sleep}.`;
+  const result = await sendAndLog(reminder, message);
+  if (!result.ok) throw httpError(502, "Fonnte menolak pengiriman pesan. Periksa nomor dan token.");
+  res.json({ status: "sent" });
+}));
+
+app.get("/api/reminder/logs", asyncRoute(async (req, res) => {
+  res.json(await sheets.getReminderLogs());
+}));
+
+app.get("/api/reminder/run", asyncRoute(async (req, res) => {
+  const expected = process.env.CRON_SECRET;
+  if (!expected) throw httpError(503, "CRON_SECRET belum dikonfigurasi");
+  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  const expectedBuffer = Buffer.from(expected);
+  const suppliedBuffer = Buffer.from(supplied);
+  if (
+    suppliedBuffer.length !== expectedBuffer.length
+    || !crypto.timingSafeEqual(suppliedBuffer, expectedBuffer)
+  ) {
+    throw httpError(401, "Otorisasi scheduler tidak valid");
+  }
+  res.json(await runScheduledReminder());
+}));
 
 app.use(express.static(__dirname));
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  console.error(error);
+  res.status(error.statusCode || 500).json({
+    error: error.message || "Terjadi kesalahan pada server"
+  });
+});
 
 if (require.main === module) {
   app.listen(port, "0.0.0.0", () => {
     console.log(`SleepCheck Student berjalan pada http://localhost:${port}`);
-    setInterval(runReminderScheduler, 30000);
+    if (process.env.GOOGLE_SHEET_ID && process.env.WHATSAPP_TOKEN) {
+      setInterval(() => {
+        runScheduledReminder().catch((error) => console.error(error));
+      }, 30000);
+    }
   });
 }
 

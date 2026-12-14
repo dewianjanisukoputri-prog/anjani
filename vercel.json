@@ -6,6 +6,7 @@
       "use": "@vercel/node",
       "config": {
         "includeFiles": [
+          "app.js",
           "index.html",
           "styles.css"
         ]
@@ -16,6 +17,12 @@
     {
       "src": "/(.*)",
       "dest": "/server.js"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/reminder/run",
+      "schedule": "* * * * *"
     }
   ]
 }
