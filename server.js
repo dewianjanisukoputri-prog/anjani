@@ -5,7 +5,9 @@ const Database = require("better-sqlite3");
 const crypto = require("crypto");
 const app = express();
 const port = Number(process.env.PORT || 3000);
-const db = new Database(process.env.DATABASE_PATH || "sleepcheck.db");
+const databasePath = process.env.DATABASE_PATH
+  || (process.env.VERCEL ? "/tmp/sleepcheck.db" : "sleepcheck.db");
+const db = new Database(databasePath);
 
 db.exec(`
   PRAGMA foreign_keys = ON;
@@ -274,7 +276,11 @@ async function runReminderScheduler() {
 
 app.use(express.static(__dirname));
 
-app.listen(port, "0.0.0.0", () => {
-  console.log(`SleepCheck Student berjalan pada http://localhost:${port}`);
-  setInterval(runReminderScheduler, 30000);
-});
+if (require.main === module) {
+  app.listen(port, "0.0.0.0", () => {
+    console.log(`SleepCheck Student berjalan pada http://localhost:${port}`);
+    setInterval(runReminderScheduler, 30000);
+  });
+}
+
+module.exports = app;
